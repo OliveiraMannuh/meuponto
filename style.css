@@ -257,6 +257,8 @@ input:focus, select:focus, button:focus-visible {
   outline: 2px solid var(--primaria);
   outline-offset: 1px;
 }
+label.opcao { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--texto); cursor: pointer; }
+label.opcao input { width: 20px; min-height: 0; height: 20px; accent-color: var(--primaria); }
 fieldset { border: 0; padding: 0; margin: 0; }
 legend { font-size: .9rem; color: var(--suave); margin-bottom: 6px; }
 

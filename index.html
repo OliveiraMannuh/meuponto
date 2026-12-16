@@ -231,6 +231,26 @@
             <p class="dica">Se você bater o ponto na saída e na volta do almoço, vale o intervalo real. Se não bater, o tempo dentro desse horário é descontado. Deixe os dois campos vazios se não houver almoço. Ao mudar, os dias anteriores à data escolhida continuam com o horário antigo.</p>
             <p id="cfg-almocos" class="dica"></p>
           </fieldset>
+          <fieldset class="grupo-horario">
+            <legend>Lanche</legend>
+            <div class="linha fixa">
+              <label>Manhã (minutos)
+                <input type="number" id="cfg-lanche-manha" min="0" max="120" step="1" inputmode="numeric">
+              </label>
+              <label>Tarde (minutos)
+                <input type="number" id="cfg-lanche-tarde" min="0" max="120" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <label class="opcao">
+              <input type="checkbox" id="cfg-lanche-descontar">
+              Descontar o lanche das horas trabalhadas
+            </label>
+            <label>Vale a partir de
+              <input type="date" id="cfg-lanche-desde" required>
+            </label>
+            <p class="dica">Pela CLT, o lanche não é intervalo obrigatório e, pela Súmula 118 do TST, pausas dadas pela empresa contam como tempo trabalhado. Por isso, deixe desmarcado, a não ser que um acordo ou convenção coletiva diga que o lanche é descontado. Não descontado: se você bater o ponto no lanche, a pausa volta a contar até o tempo configurado. Descontado: vale a pausa real batida; sem ponto, desconta-se o tempo configurado em cada turno trabalhado. Use 0 no turno sem lanche. Ao mudar, os dias anteriores à data escolhida continuam com a regra antiga.</p>
+            <p id="cfg-lanches" class="dica"></p>
+          </fieldset>
           <div class="linha">
             <label>Intervalo mínimo (minutos)
               <input type="number" id="cfg-intervalo-minimo" min="0" max="120" step="5" inputmode="numeric">
