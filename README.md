@@ -7,7 +7,7 @@
 - **Login com Google:** só o e-mail autorizado acessa. Sem login, nenhuma tela do app aparece.
 - **Dados na nuvem** (Firebase): sincroniza entre celular e computador e funciona sem internet, enviando tudo quando a conexão volta.
 - **Carga horária semanal:** configurável, com data de vigência (padrão: **42h a partir de 16/12/2026**). Mudar a carga não altera o saldo dos dias anteriores.
-- **Horário de trabalho:** entrada, saída, intervalo, tolerância de atraso e dias da semana trabalhados.
+- **Horário de trabalho:** entrada, saída, horário de almoço, intervalo mínimo, tolerância de atraso e dias da semana trabalhados. O horário de almoço também tem data de vigência: mudá-lo não altera os dias anteriores.
 - **Bater ponto:** um botão grava entrada ou saída no instante do clique, com segundos.
 - **Registro manual:** data e hora de entrada e de saída em campos separados.
 - **Faltas, atestados e folgas/feriados** por data, com observação.

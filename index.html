@@ -225,7 +225,11 @@
                 <input type="time" id="cfg-almoco-fim">
               </label>
             </div>
-            <p class="dica">Se você bater o ponto na saída e na volta do almoço, vale o intervalo real. Se não bater, o tempo dentro desse horário é descontado. Deixe os dois campos vazios se não houver almoço.</p>
+            <label>Vale a partir de
+              <input type="date" id="cfg-almoco-desde" required>
+            </label>
+            <p class="dica">Se você bater o ponto na saída e na volta do almoço, vale o intervalo real. Se não bater, o tempo dentro desse horário é descontado. Deixe os dois campos vazios se não houver almoço. Ao mudar, os dias anteriores à data escolhida continuam com o horário antigo.</p>
+            <p id="cfg-almocos" class="dica"></p>
           </fieldset>
           <div class="linha">
             <label>Intervalo mínimo (minutos)

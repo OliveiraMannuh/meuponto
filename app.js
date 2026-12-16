@@ -70,10 +70,12 @@ const CARGA_PADRAO = { desde: '2026-12-16', minutos: 42 * 60 };
 function estadoPadrao() {
   return {
     config: {
-      definida: false, inicio: '08:00', fim: '17:00', almocoInicio: '12:00', almocoFim: '13:00',
+      definida: false, inicio: '08:00', fim: '17:00',
       intervaloMinimo: 60, tolerancia: 10, dias: [1, 2, 3, 4, 5],
-      // Histórico da carga semanal: cada item vale do "desde" até o próximo.
+      // Históricos: cada item vale do "desde" até o próximo.
       cargas: [{ ...CARGA_PADRAO }],
+      // Horário de almoço ("" nos dois = sem almoço). O primeiro item vale também para as datas anteriores.
+      almocos: [{ desde: CARGA_PADRAO.desde, inicio: '12:00', fim: '13:00' }],
     },
     registros: [],
     ocorrencias: [],
@@ -90,9 +92,22 @@ function normalizar(bruto) {
   const cfg = { ...padrao.config, ...(bruto && typeof bruto.config === 'object' ? bruto.config : {}) };
   if (!RE_HORA.test(cfg.inicio)) cfg.inicio = padrao.config.inicio;
   if (!RE_HORA.test(cfg.fim)) cfg.fim = padrao.config.fim;
-  // Vazio = sem almoço. Dados antigos (só com "intervalo" em minutos) recebem o horário padrão.
-  if (cfg.almocoInicio !== '' && !RE_HORA.test(cfg.almocoInicio)) cfg.almocoInicio = padrao.config.almocoInicio;
-  if (cfg.almocoFim !== '' && !RE_HORA.test(cfg.almocoFim)) cfg.almocoFim = padrao.config.almocoFim;
+  const horaOuVazio = h => h === '' || RE_HORA.test(h);
+  // Lê dos dados recebidos, não de "cfg", que já foi mesclado com o padrão.
+  const almocosSalvos = bruto?.config?.almocos;
+  let almocos = (Array.isArray(almocosSalvos) ? almocosSalvos : []).filter(a =>
+    a && RE_DATA.test(a.desde) && horaOuVazio(a.inicio) && horaOuVazio(a.fim));
+  if (!almocos.length) {
+    // Dados antigos guardavam um único horário em almocoInicio/almocoFim (vazio = sem almoço);
+    // os ainda mais antigos (só com "intervalo" em minutos) recebem o horário padrão.
+    const [p] = padrao.config.almocos;
+    const inicio = horaOuVazio(cfg.almocoInicio ?? null) ? cfg.almocoInicio : p.inicio;
+    const fim = horaOuVazio(cfg.almocoFim ?? null) ? cfg.almocoFim : p.fim;
+    almocos = [{ desde: p.desde, inicio, fim }];
+  }
+  cfg.almocos = almocos.sort((a, b) => a.desde.localeCompare(b.desde));
+  delete cfg.almocoInicio;
+  delete cfg.almocoFim;
   delete cfg.intervalo;
   const minimo = Number(cfg.intervaloMinimo);
   cfg.intervaloMinimo = Number.isFinite(minimo) && minimo >= 0 ? minimo : padrao.config.intervaloMinimo;
@@ -132,7 +147,8 @@ const temAlmoco = cfg => RE_HORA.test(cfg.almocoInicio) && RE_HORA.test(cfg.almo
 const duracaoAlmoco = cfg => (temAlmoco(cfg) ? minutosDoDia(cfg.almocoFim) - minutosDoDia(cfg.almocoInicio) : 0);
 
 // Minutos do período [inicio, fim) que caem dentro do horário de almoço de cada dia que ele toca.
-function minutosNoAlmoco(inicio, fim, cfg = estado.config) {
+// "cfg" precisa trazer almocoInicio/almocoFim: use regrasDoDia() para o almoço vigente numa data.
+function minutosNoAlmoco(inicio, fim, cfg) {
   if (!temAlmoco(cfg)) return 0;
   let total = 0;
   const dia = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate());
@@ -147,7 +163,7 @@ function minutosNoAlmoco(inicio, fim, cfg = estado.config) {
   return Math.round(total / 60000);
 }
 
-function jornadaPrevista(cfg = estado.config) {
+function jornadaPrevista(cfg) {
   const inicio = new Date(2000, 0, 3);
   inicio.setMinutes(minutosDoDia(cfg.inicio));
   const fim = new Date(2000, 0, 3);
@@ -156,16 +172,36 @@ function jornadaPrevista(cfg = estado.config) {
   return Math.max(0, Math.round((fim - inicio) / 60000) - minutosNoAlmoco(inicio, fim, cfg));
 }
 
-// Carga semanal vigente na data, ou null se a data for anterior à primeira carga cadastrada.
-function cargaVigente(data, cfg = estado.config) {
+// Item de um histórico (lista ordenada por "desde") vigente na data, ou null se for anterior ao primeiro.
+function vigenteEm(lista, data) {
   let vigente = null;
-  for (const c of cfg.cargas) if (c.desde <= data) vigente = c;
+  for (const item of lista) if (item.desde <= data) vigente = item;
   return vigente;
+}
+
+// Carga semanal vigente na data, ou null se a data for anterior à primeira carga cadastrada.
+const cargaVigente = (data, cfg = estado.config) => vigenteEm(cfg.cargas, data);
+
+// Horário de almoço vigente na data; o primeiro cadastrado vale também para as datas anteriores.
+const almocoVigente = (data, cfg = estado.config) => vigenteEm(cfg.almocos, data) || cfg.almocos[0];
+
+// Configuração com o horário de almoço vigente na data, no formato usado pelos cálculos.
+function regrasDoDia(data, cfg = estado.config) {
+  const almoco = almocoVigente(data, cfg);
+  return { ...cfg, almocoInicio: almoco.inicio, almocoFim: almoco.fim };
+}
+
+// Grava um novo valor num histórico a partir de "desde". Os itens que começariam na mesma data
+// ou depois são substituídos; os anteriores continuam valendo para os dias passados.
+function comVigencia(lista, desde, valor, igual) {
+  const atual = vigenteEm(lista, desde);
+  if (atual && igual(atual) && !lista.some(item => item.desde > desde)) return lista;
+  return [...lista.filter(item => item.desde < desde), { desde, ...valor }];
 }
 
 // Minutos esperados num dia útil: a carga semanal dividida pelos dias de trabalho.
 // Antes da primeira carga cadastrada, vale a jornada calculada pelos horários.
-function jornadaDoDia(data, cfg = estado.config) {
+function jornadaDoDia(data, cfg = regrasDoDia(data)) {
   const carga = cargaVigente(data, cfg);
   return carga && cfg.dias.length ? Math.round(carga.minutos / cfg.dias.length) : jornadaPrevista(cfg);
 }
@@ -179,7 +215,7 @@ function registrosDoDia(data) {
 const registroAberto = () => estado.registros.find(r => !r.saida) || null;
 
 function resumoDia(data, hoje = dataISO(new Date())) {
-  const cfg = estado.config;
+  const cfg = regrasDoDia(data);
   const diaUtil = cfg.dias.includes(lerData(data).getDay());
   const registros = registrosDoDia(data);
   const ocorrencia = estado.ocorrencias.find(o => o.data === data) || null;
@@ -193,12 +229,12 @@ function resumoDia(data, hoje = dataISO(new Date())) {
     const anterior = registros[i - 1];
     if (anterior.saida && anterior.saida < registros[i].entrada) pausas.push({ inicio: anterior.saida, fim: registros[i].entrada });
   }
-  const pausasAlmoco = pausas.filter(p => minutosNoAlmoco(lerDataHora(p.inicio), lerDataHora(p.fim)) > 0);
+  const pausasAlmoco = pausas.filter(p => minutosNoAlmoco(lerDataHora(p.inicio), lerDataHora(p.fim), cfg) > 0);
   const almocoBatido = pausasAlmoco.length > 0;
   const intervalo = almocoBatido ? pausasAlmoco.reduce((soma, p) => soma + diffMin(p.inicio, p.fim), 0) : null;
 
   const almoco = almocoBatido ? 0
-    : fechados.reduce((soma, r) => soma + minutosNoAlmoco(lerDataHora(r.entrada), lerDataHora(r.saida)), 0);
+    : fechados.reduce((soma, r) => soma + minutosNoAlmoco(lerDataHora(r.entrada), lerDataHora(r.saida), cfg), 0);
   const trabalhado = fechados.reduce((soma, r) => soma + diffMin(r.entrada, r.saida), 0) - almoco;
 
   // CLT art. 71: o mínimo depende da jornada. Dia em andamento é avaliado pela jornada prevista.
@@ -489,6 +525,7 @@ function salvarConfig(evento) {
   const dias = [...document.querySelectorAll('#cfg-dias input:checked')].map(i => Number(i.value));
   const cargaMinutos = Math.round(Number($('#cfg-carga').value) * 60);
   const cargaDesde = $('#cfg-carga-desde').value;
+  const almocoDesde = $('#cfg-almoco-desde').value;
 
   if (!Number.isFinite(cargaMinutos) || cargaMinutos <= 0 || cargaMinutos > 7 * 24 * 60) {
     avisar('Informe a carga horária semanal em horas.', true); return;
@@ -498,18 +535,17 @@ function salvarConfig(evento) {
   if (inicio === fim) { avisar('A entrada e a saída não podem ser iguais.', true); return; }
   if (Boolean(almocoInicio) !== Boolean(almocoFim)) { avisar('Informe o início e o fim do almoço, ou deixe os dois vazios.', true); return; }
   if (almocoInicio && almocoFim <= almocoInicio) { avisar('O fim do almoço precisa ser depois do início.', true); return; }
+  if (!RE_DATA.test(almocoDesde)) { avisar('Informe a partir de quando vale o horário de almoço.', true); return; }
   if (!dias.length) { avisar('Marque pelo menos um dia de trabalho.', true); return; }
   if (tolerancia < 0 || intervaloMinimo < 0) { avisar('Use valores positivos.', true); return; }
 
-  // Uma carga nova substitui as que começariam na mesma data ou depois; as anteriores
-  // continuam valendo para os dias passados.
-  let cargas = estado.config.cargas;
-  if (cargaVigente(cargaDesde)?.minutos !== cargaMinutos || cargas.some(c => c.desde > cargaDesde)) {
-    cargas = [...cargas.filter(c => c.desde < cargaDesde), { desde: cargaDesde, minutos: cargaMinutos }];
-  }
+  const cargas = comVigencia(estado.config.cargas, cargaDesde, { minutos: cargaMinutos },
+    c => c.minutos === cargaMinutos);
+  const almocos = comVigencia(estado.config.almocos, almocoDesde, { inicio: almocoInicio, fim: almocoFim },
+    a => a.inicio === almocoInicio && a.fim === almocoFim);
 
-  const nova = { definida: true, inicio, fim, almocoInicio, almocoFim, intervaloMinimo, tolerancia, dias: dias.sort(), cargas };
-  if (jornadaPrevista(nova) <= 0) { avisar('O almoço ocupa toda a jornada.', true); return; }
+  const nova = { definida: true, inicio, fim, intervaloMinimo, tolerancia, dias: dias.sort(), cargas, almocos };
+  if (jornadaPrevista({ ...nova, almocoInicio, almocoFim }) <= 0) { avisar('O almoço ocupa toda a jornada.', true); return; }
 
   estado.config = nova;
   salvar();
@@ -702,7 +738,7 @@ function renderizarHoje() {
   if (aberto && aberto.entrada.slice(0, 10) !== hoje) {
     status = `Há uma entrada em aberto desde <strong>${fmtDataHora(aberto.entrada)}</strong>.`;
   } else if (aberto) {
-    const almocoAgora = dia.almocoBatido ? 0 : minutosNoAlmoco(lerDataHora(aberto.entrada), agora);
+    const almocoAgora = dia.almocoBatido ? 0 : minutosNoAlmoco(lerDataHora(aberto.entrada), agora, regrasDoDia(hoje));
     const decorrido = diffMin(aberto.entrada, dataHoraLocal(agora)) - almocoAgora;
     status = `Trabalhando desde <strong>${horaDe(aberto.entrada)}</strong> · ${fmtDuracao(Math.max(0, decorrido))}`;
   } else if (dia.ocorrencia) {
@@ -759,18 +795,21 @@ function indicador(rotulo, valor, detalhe = '', classe = '') {
 
 function renderizarRelatorio() {
   const mes = $('#rel-mes').value;
-  const cfg = estado.config;
+  const ultimoDia = diasDoMes(mes).at(-1);
+  // Cabeçalho com as regras vigentes no fim do mês, avisando quando mudaram durante ele.
+  const cfg = regrasDoDia(ultimoDia);
   const r = resumoMes(mes);
 
   $('#titulo-relatorio').textContent = `Relatório — ${nomeMes(mes)}`;
   const diasTxt = ORDEM_DIAS.filter(d => cfg.dias.includes(d)).map(d => DIAS_CURTOS[d]).join(', ');
-  const ultimoDia = diasDoMes(mes).at(-1);
   const carga = cargaVigente(ultimoDia, cfg);
-  const mudouNoMes = cfg.cargas.some(c => c.desde > `${mes}-01` && c.desde <= ultimoDia);
+  const almoco = almocoVigente(ultimoDia, cfg);
+  const mudouNoMes = item => item.desde > `${mes}-01` && item.desde <= ultimoDia;
+  const desde = item => (mudouNoMes(item) ? ` (desde ${fmtData(item.desde)})` : '');
   $('#rel-jornada').textContent =
     `Horário: ${cfg.inicio} às ${cfg.fim} · ` +
-    `${temAlmoco(cfg) ? `almoço ${cfg.almocoInicio} às ${cfg.almocoFim}` : 'sem almoço'} · ` +
-    (carga ? `carga semanal ${fmtDuracao(carga.minutos)}${mudouNoMes ? ` (desde ${fmtData(carga.desde)})` : ''} · ` : '') +
+    `${temAlmoco(cfg) ? `almoço ${cfg.almocoInicio} às ${cfg.almocoFim}` : 'sem almoço'}${desde(almoco)} · ` +
+    (carga ? `carga semanal ${fmtDuracao(carga.minutos)}${desde(carga)} · ` : '') +
     `jornada ${fmtDuracao(jornadaDoDia(ultimoDia, cfg))} · tolerância ${cfg.tolerancia} min · ${diasTxt}`;
 
   const classeSaldo = r.saldo > 0 ? 'positivo' : r.saldo < 0 ? 'negativo' : '';
@@ -856,11 +895,18 @@ function renderizarConfig() {
   const cfg = estado.config;
   $('#cfg-inicio').value = cfg.inicio;
   $('#cfg-fim').value = cfg.fim;
-  $('#cfg-almoco-inicio').value = cfg.almocoInicio;
-  $('#cfg-almoco-fim').value = cfg.almocoFim;
   $('#cfg-intervalo-minimo').value = cfg.intervaloMinimo;
   $('#cfg-tolerancia').value = cfg.tolerancia;
   const hoje = dataISO(new Date());
+  const almoco = almocoVigente(hoje, cfg);
+  const textoAlmocoCfg = a => (a.inicio ? `${a.inicio} às ${a.fim}` : 'sem almoço');
+  $('#cfg-almoco-inicio').value = almoco.inicio;
+  $('#cfg-almoco-fim').value = almoco.fim;
+  $('#cfg-almoco-desde').value = almoco.desde > hoje ? almoco.desde : hoje;
+  $('#cfg-almocos').textContent = cfg.almocos.length > 1
+    ? 'Histórico: ' + cfg.almocos.map((a, i) =>
+      `${textoAlmocoCfg(a)} ${i ? `desde ${fmtData(a.desde)}` : `antes de ${fmtData(cfg.almocos[1].desde)}`}`).join(' · ')
+    : '';
   const carga = cargaVigente(hoje, cfg) || cfg.cargas[0];
   $('#cfg-carga').value = carga.minutos / 60;
   $('#cfg-carga-desde').value = carga.desde > hoje ? carga.desde : hoje;
