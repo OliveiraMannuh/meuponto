@@ -64,11 +64,16 @@ function diasDoMes(mes) {
 
 /* ============================== Estado ============================== */
 
+// Carga horária semanal inicial e a data em que passou a valer.
+const CARGA_PADRAO = { desde: '2026-12-16', minutos: 42 * 60 };
+
 function estadoPadrao() {
   return {
     config: {
       definida: false, inicio: '08:00', fim: '17:00', almocoInicio: '12:00', almocoFim: '13:00',
       intervaloMinimo: 60, tolerancia: 10, dias: [1, 2, 3, 4, 5],
+      // Histórico da carga semanal: cada item vale do "desde" até o próximo.
+      cargas: [{ ...CARGA_PADRAO }],
     },
     registros: [],
     ocorrencias: [],
@@ -93,6 +98,9 @@ function normalizar(bruto) {
   cfg.intervaloMinimo = Number.isFinite(minimo) && minimo >= 0 ? minimo : padrao.config.intervaloMinimo;
   cfg.tolerancia = Math.max(0, Number(cfg.tolerancia) || 0);
   cfg.dias = Array.isArray(cfg.dias) ? cfg.dias.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) : padrao.config.dias;
+  const cargas = (Array.isArray(cfg.cargas) ? cfg.cargas : []).filter(c =>
+    c && RE_DATA.test(c.desde) && Number.isInteger(c.minutos) && c.minutos > 0 && c.minutos <= 7 * 24 * 60);
+  cfg.cargas = cargas.length ? cargas.sort((a, b) => a.desde.localeCompare(b.desde)) : padrao.config.cargas;
 
   const registros = (Array.isArray(bruto?.registros) ? bruto.registros : []).filter(r =>
     r && typeof r.id === 'string' && RE_DATA_HORA.test(r.entrada) && (r.saida == null || RE_DATA_HORA.test(r.saida)));
@@ -148,6 +156,20 @@ function jornadaPrevista(cfg = estado.config) {
   return Math.max(0, Math.round((fim - inicio) / 60000) - minutosNoAlmoco(inicio, fim, cfg));
 }
 
+// Carga semanal vigente na data, ou null se a data for anterior à primeira carga cadastrada.
+function cargaVigente(data, cfg = estado.config) {
+  let vigente = null;
+  for (const c of cfg.cargas) if (c.desde <= data) vigente = c;
+  return vigente;
+}
+
+// Minutos esperados num dia útil: a carga semanal dividida pelos dias de trabalho.
+// Antes da primeira carga cadastrada, vale a jornada calculada pelos horários.
+function jornadaDoDia(data, cfg = estado.config) {
+  const carga = cargaVigente(data, cfg);
+  return carga && cfg.dias.length ? Math.round(carga.minutos / cfg.dias.length) : jornadaPrevista(cfg);
+}
+
 function registrosDoDia(data) {
   return estado.registros
     .filter(r => r.entrada.slice(0, 10) === data)
@@ -180,8 +202,9 @@ function resumoDia(data, hoje = dataISO(new Date())) {
   const trabalhado = fechados.reduce((soma, r) => soma + diffMin(r.entrada, r.saida), 0) - almoco;
 
   // CLT art. 71: o mínimo depende da jornada. Dia em andamento é avaliado pela jornada prevista.
-  const jornadaDoDia = emAndamento ? Math.max(trabalhado, diaUtil ? jornadaPrevista() : 0) : trabalhado;
-  const minimoIntervalo = intervaloMinimoCLT(jornadaDoDia, cfg);
+  const jornada = diaUtil ? jornadaDoDia(data, cfg) : 0;
+  const jornadaAvaliada = emAndamento ? Math.max(trabalhado, jornada) : trabalhado;
+  const minimoIntervalo = intervaloMinimoCLT(jornadaAvaliada, cfg);
   const intervaloFaltante = almocoBatido ? Math.max(0, minimoIntervalo - intervalo) : 0;
 
   let atraso = 0;
@@ -196,11 +219,11 @@ function resumoDia(data, hoje = dataISO(new Date())) {
   if (ocorrencia) {
     status = ocorrencia.tipo;
     // Falta gera débito da jornada; atestado e folga abonam o dia.
-    esperado = ocorrencia.tipo === 'falta' && diaUtil ? jornadaPrevista() : 0;
+    esperado = ocorrencia.tipo === 'falta' ? jornada : 0;
     contaSaldo = true;
   } else if (registros.length) {
     status = emAndamento ? 'andamento' : 'trabalhado';
-    esperado = diaUtil ? jornadaPrevista() : 0;
+    esperado = jornada;
     contaSaldo = !emAndamento;
   } else if (!diaUtil) {
     status = 'descanso';
@@ -464,7 +487,13 @@ function salvarConfig(evento) {
   const tolerancia = Number($('#cfg-tolerancia').value) || 0;
   const intervaloMinimo = Number($('#cfg-intervalo-minimo').value) || 0;
   const dias = [...document.querySelectorAll('#cfg-dias input:checked')].map(i => Number(i.value));
+  const cargaMinutos = Math.round(Number($('#cfg-carga').value) * 60);
+  const cargaDesde = $('#cfg-carga-desde').value;
 
+  if (!Number.isFinite(cargaMinutos) || cargaMinutos <= 0 || cargaMinutos > 7 * 24 * 60) {
+    avisar('Informe a carga horária semanal em horas.', true); return;
+  }
+  if (!RE_DATA.test(cargaDesde)) { avisar('Informe a partir de quando vale a carga horária.', true); return; }
   if (!RE_HORA.test(inicio) || !RE_HORA.test(fim)) { avisar('Informe os horários de entrada e saída.', true); return; }
   if (inicio === fim) { avisar('A entrada e a saída não podem ser iguais.', true); return; }
   if (Boolean(almocoInicio) !== Boolean(almocoFim)) { avisar('Informe o início e o fim do almoço, ou deixe os dois vazios.', true); return; }
@@ -472,7 +501,14 @@ function salvarConfig(evento) {
   if (!dias.length) { avisar('Marque pelo menos um dia de trabalho.', true); return; }
   if (tolerancia < 0 || intervaloMinimo < 0) { avisar('Use valores positivos.', true); return; }
 
-  const nova = { definida: true, inicio, fim, almocoInicio, almocoFim, intervaloMinimo, tolerancia, dias: dias.sort() };
+  // Uma carga nova substitui as que começariam na mesma data ou depois; as anteriores
+  // continuam valendo para os dias passados.
+  let cargas = estado.config.cargas;
+  if (cargaVigente(cargaDesde)?.minutos !== cargaMinutos || cargas.some(c => c.desde > cargaDesde)) {
+    cargas = [...cargas.filter(c => c.desde < cargaDesde), { desde: cargaDesde, minutos: cargaMinutos }];
+  }
+
+  const nova = { definida: true, inicio, fim, almocoInicio, almocoFim, intervaloMinimo, tolerancia, dias: dias.sort(), cargas };
   if (jornadaPrevista(nova) <= 0) { avisar('O almoço ocupa toda a jornada.', true); return; }
 
   estado.config = nova;
@@ -728,10 +764,14 @@ function renderizarRelatorio() {
 
   $('#titulo-relatorio').textContent = `Relatório — ${nomeMes(mes)}`;
   const diasTxt = ORDEM_DIAS.filter(d => cfg.dias.includes(d)).map(d => DIAS_CURTOS[d]).join(', ');
+  const ultimoDia = diasDoMes(mes).at(-1);
+  const carga = cargaVigente(ultimoDia, cfg);
+  const mudouNoMes = cfg.cargas.some(c => c.desde > `${mes}-01` && c.desde <= ultimoDia);
   $('#rel-jornada').textContent =
     `Horário: ${cfg.inicio} às ${cfg.fim} · ` +
     `${temAlmoco(cfg) ? `almoço ${cfg.almocoInicio} às ${cfg.almocoFim}` : 'sem almoço'} · ` +
-    `jornada ${fmtDuracao(jornadaPrevista(cfg))} · tolerância ${cfg.tolerancia} min · ${diasTxt}`;
+    (carga ? `carga semanal ${fmtDuracao(carga.minutos)}${mudouNoMes ? ` (desde ${fmtData(carga.desde)})` : ''} · ` : '') +
+    `jornada ${fmtDuracao(jornadaDoDia(ultimoDia, cfg))} · tolerância ${cfg.tolerancia} min · ${diasTxt}`;
 
   const classeSaldo = r.saldo > 0 ? 'positivo' : r.saldo < 0 ? 'negativo' : '';
   $('#resumo-mes').innerHTML = [
@@ -820,6 +860,13 @@ function renderizarConfig() {
   $('#cfg-almoco-fim').value = cfg.almocoFim;
   $('#cfg-intervalo-minimo').value = cfg.intervaloMinimo;
   $('#cfg-tolerancia').value = cfg.tolerancia;
+  const hoje = dataISO(new Date());
+  const carga = cargaVigente(hoje, cfg) || cfg.cargas[0];
+  $('#cfg-carga').value = carga.minutos / 60;
+  $('#cfg-carga-desde').value = carga.desde > hoje ? carga.desde : hoje;
+  $('#cfg-cargas').innerHTML = cfg.cargas.length > 1
+    ? 'Histórico: ' + cfg.cargas.map(c => `${fmtDuracao(c.minutos)} desde ${fmtData(c.desde)}`).join(' · ')
+    : `Vale desde ${fmtData(cfg.cargas[0].desde)}.`;
   $('#cfg-dias').innerHTML = ORDEM_DIAS.map(d => `
     <label><input type="checkbox" value="${d}" ${cfg.dias.includes(d) ? 'checked' : ''}>${DIAS_CURTOS[d]}</label>`).join('');
   atualizarPreviaJornada();
@@ -836,8 +883,14 @@ function atualizarPreviaJornada() {
   const cfg = { inicio, fim, almocoInicio: $('#cfg-almoco-inicio').value, almocoFim: $('#cfg-almoco-fim').value };
   const diaria = jornadaPrevista(cfg);
   const almoco = duracaoAlmoco(cfg) ? ` (já descontado ${fmtDuracao(duracaoAlmoco(cfg))} de almoço)` : '';
-  $('#cfg-jornada').textContent =
-    `Jornada diária: ${fmtDuracao(diaria)}${almoco} · semanal: ${fmtDuracao(diaria * dias)} (${dias} dia(s)).`;
+  const carga = Math.round(Number($('#cfg-carga').value) * 60);
+  let texto = `Seus horários: ${fmtDuracao(diaria)} por dia${almoco} · ${fmtDuracao(diaria * dias)} na semana (${dias} dia(s)).`;
+  if (carga > 0 && dias) {
+    const esperado = Math.round(carga / dias);
+    texto += ` Pela carga de ${fmtDuracao(carga)}, o esperado é ${fmtDuracao(esperado)} por dia de trabalho.`;
+    if (esperado !== diaria) texto += ` Os horários somam ${fmtDuracao(diaria - esperado, true)} por dia em relação à carga.`;
+  }
+  $('#cfg-jornada').textContent = texto;
 }
 
 function renderizarTudo() {

@@ -194,6 +194,19 @@
       <div class="cartao">
         <h2>Meu horário de trabalho</h2>
         <form id="form-config" novalidate>
+          <fieldset class="grupo-horario">
+            <legend>Carga horária semanal</legend>
+            <div class="linha fixa">
+              <label>Horas por semana
+                <input type="number" id="cfg-carga" min="1" max="168" step="0.5" inputmode="decimal" required>
+              </label>
+              <label>Vale a partir de
+                <input type="date" id="cfg-carga-desde" required>
+              </label>
+            </div>
+            <p class="dica">A carga é dividida igualmente entre os dias que você trabalha e define as horas extras e devidas de todo o app. Ao mudar, os dias anteriores à data escolhida continuam com a carga antiga.</p>
+            <p id="cfg-cargas" class="dica"></p>
+          </fieldset>
           <div class="linha fixa">
             <label>Entrada
               <input type="time" id="cfg-inicio" required>

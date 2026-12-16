@@ -6,6 +6,7 @@
 
 - **Login com Google:** só o e-mail autorizado acessa. Sem login, nenhuma tela do app aparece.
 - **Dados na nuvem** (Firebase): sincroniza entre celular e computador e funciona sem internet, enviando tudo quando a conexão volta.
+- **Carga horária semanal:** configurável, com data de vigência (padrão: **42h a partir de 16/12/2026**). Mudar a carga não altera o saldo dos dias anteriores.
 - **Horário de trabalho:** entrada, saída, intervalo, tolerância de atraso e dias da semana trabalhados.
 - **Bater ponto:** um botão grava entrada ou saída no instante do clique, com segundos.
 - **Registro manual:** data e hora de entrada e de saída em campos separados.
@@ -95,7 +96,8 @@ A cada `git push` na `main`, o site é publicado de novo automaticamente.
 |---|---|
 | Atraso | Primeira entrada do dia útil depois de `entrada + tolerância`. Conta o atraso inteiro. |
 | Intervalo | Se o dia tem **um único** par entrada/saída com mais de 6h, o intervalo configurado é descontado. |
-| Hora extra | Trabalhado − jornada prevista. Em dia não útil, tudo conta como extra. |
+| Jornada do dia | Carga semanal vigente na data ÷ dias de trabalho marcados (ex.: 42h ÷ 5 = 8h24). Antes da primeira carga cadastrada, vale o total dos horários de entrada e saída. |
+| Hora extra | Trabalhado − jornada do dia. Em dia não útil, tudo conta como extra. |
 | Falta | Gera débito da jornada do dia. |
 | Atestado / folga | O dia fica abonado e não gera débito. |
 | Sem registro | Dia útil passado sem ponto nem ocorrência. Aparece em destaque, mas não entra no saldo. |
