@@ -20,6 +20,9 @@ meu-ponto-*.csv
 *.csv
 *.pdf
 
+# ===== Dependências locais (o app carrega o Firebase pelo CDN) =====
+node_modules/
+
 # ===== Sistema e editor =====
 .DS_Store
 Thumbs.db
