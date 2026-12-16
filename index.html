@@ -141,6 +141,51 @@
         </form>
       </div>
 
+      <div class="cartao" id="cartao-ferias">
+        <h2 id="titulo-form-ferias">Férias</h2>
+        <form id="form-ferias" novalidate>
+          <div class="linha fixa">
+            <label>Ano de referência
+              <input type="number" id="fe-ano" min="2000" max="2100" step="1" inputmode="numeric" required>
+            </label>
+            <label>Dias de gozo
+              <input type="number" id="fe-dias" min="1" max="30" step="1" inputmode="numeric" required>
+            </label>
+          </div>
+          <fieldset class="grupo-horario">
+            <legend>Período oficial</legend>
+            <div class="linha fixa">
+              <label>Primeiro dia
+                <input type="date" id="fe-oficial-inicio" required>
+              </label>
+              <label>Último dia
+                <input type="date" id="fe-oficial-fim" required>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset class="grupo-horario">
+            <legend>Período real</legend>
+            <div class="linha fixa">
+              <label>Saída (1º dia de férias)
+                <input type="date" id="fe-real-inicio">
+              </label>
+              <label>Último dia de férias
+                <input type="date" id="fe-real-fim">
+              </label>
+            </div>
+          </fieldset>
+          <label>Observação
+            <input type="text" id="fe-obs" maxlength="200" placeholder="Ex.: período aquisitivo, abono pecuniário">
+          </label>
+          <p class="dica">O período oficial é o comunicado pela empresa; o real é quando você de fato saiu e voltou. Os dias do período real (ou do oficial, enquanto o real estiver vazio) são abonados no saldo. Pela CLT, são até 30 dias por ano, divididos em no máximo 3 períodos: um com ao menos 14 dias e os demais com ao menos 5.</p>
+          <div class="acoes">
+            <button type="submit" class="btn">Salvar férias</button>
+            <button type="button" id="btn-cancelar-ferias" class="btn secundario" hidden>Cancelar edição</button>
+          </div>
+        </form>
+        <div id="lista-ferias"></div>
+      </div>
+
       <div class="cartao">
         <div class="cabecalho-cartao">
           <h2>Histórico</h2>

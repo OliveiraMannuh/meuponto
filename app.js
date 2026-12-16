@@ -81,6 +81,8 @@ function estadoPadrao() {
     },
     registros: [],
     ocorrencias: [],
+    // Períodos de férias por ano de referência; o período real, quando informado, substitui o oficial nos cálculos.
+    ferias: [],
   };
 }
 
@@ -130,7 +132,14 @@ function normalizar(bruto) {
   const ocorrencias = (Array.isArray(bruto?.ocorrencias) ? bruto.ocorrencias : []).filter(o =>
     o && typeof o.id === 'string' && RE_DATA.test(o.data) && o.tipo in TIPOS);
 
-  return { config: cfg, registros, ocorrencias };
+  const periodoValido = (inicio, fim) => RE_DATA.test(inicio) && RE_DATA.test(fim) && inicio <= fim;
+  const ferias = (Array.isArray(bruto?.ferias) ? bruto.ferias : []).filter(f =>
+    f && typeof f.id === 'string' && Number.isInteger(f.ano) && Number.isInteger(f.dias) && f.dias > 0 &&
+    periodoValido(f.oficialInicio, f.oficialFim) &&
+    ((!f.realInicio && !f.realFim) || periodoValido(f.realInicio, f.realFim)));
+  ferias.forEach(f => { f.realInicio ||= ''; f.realFim ||= ''; });
+
+  return { config: cfg, registros, ocorrencias, ferias };
 }
 
 // A gravação é feita pela sessão autenticada (auth.js); sem login, nada é salvo.
@@ -144,6 +153,7 @@ const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(
 let estado = estadoPadrao();
 let persistir = null;
 let editandoId = null;
+let editandoFeriasId = null;
 
 /* ============================== Cálculos ============================== */
 
@@ -248,6 +258,33 @@ function registrosDoDia(data) {
 
 const registroAberto = () => estado.registros.find(r => !r.saida) || null;
 
+// Período que vale nos cálculos: o real, ou o oficial enquanto o real não for informado.
+const periodoFerias = f => (f.realInicio ? { inicio: f.realInicio, fim: f.realFim } : { inicio: f.oficialInicio, fim: f.oficialFim });
+const feriasNaData = data => estado.ferias.find(f => {
+  const p = periodoFerias(f);
+  return p.inicio <= data && data <= p.fim;
+}) || null;
+const diasCorridos = (inicio, fim) => Math.round((lerData(fim) - lerData(inicio)) / 86400000) + 1;
+const somarDias = (data, n) => {
+  const d = lerData(data);
+  d.setDate(d.getDate() + n);
+  return dataISO(d);
+};
+
+// Conferência das regras da CLT para as férias de um ano de referência.
+function avisosFerias(ano) {
+  const lista = estado.ferias.filter(f => f.ano === ano);
+  const total = lista.reduce((soma, f) => soma + f.dias, 0);
+  const avisos = [];
+  if (total > 30) avisos.push(`Somam ${total} dias de gozo; o máximo é 30 (CLT, art. 130).`);
+  if (lista.length > 3) avisos.push('A CLT permite dividir as férias em até 3 períodos (art. 134, §1º).');
+  if (lista.length > 1) {
+    if (!lista.some(f => f.dias >= 14)) avisos.push('Um dos períodos precisa ter ao menos 14 dias (art. 134, §1º).');
+    if (lista.some(f => f.dias < 5)) avisos.push('Nenhum período pode ter menos de 5 dias (art. 134, §1º).');
+  }
+  return { total, avisos };
+}
+
 // Horas trabalhadas nos registros de um dia (ordenados), descontando almoço e lanche.
 // Registros sem saída não contam como trabalho, mas a entrada deles fecha a pausa anterior.
 function calcularTrabalho(registros, cfg) {
@@ -295,6 +332,7 @@ function resumoDia(data, hoje = dataISO(new Date())) {
   const diaUtil = cfg.dias.includes(lerData(data).getDay());
   const registros = registrosDoDia(data);
   const ocorrencia = estado.ocorrencias.find(o => o.data === data) || null;
+  const ferias = ocorrencia ? null : feriasNaData(data);
   const emAndamento = registros.some(r => !r.saida);
   const { trabalhado, almoco, lanche, almocoBatido, pausasAlmoco, intervalo } = calcularTrabalho(registros, cfg);
 
@@ -305,7 +343,7 @@ function resumoDia(data, hoje = dataISO(new Date())) {
   const intervaloFaltante = almocoBatido ? Math.max(0, minimoIntervalo - intervalo) : 0;
 
   let atraso = 0;
-  if (diaUtil && !ocorrencia && registros.length) {
+  if (diaUtil && !ocorrencia && !ferias && registros.length) {
     const passou = minutosDoDia(horaDe(registros[0].entrada)) - minutosDoDia(cfg.inicio);
     if (passou > cfg.tolerancia) atraso = passou;
   }
@@ -318,6 +356,10 @@ function resumoDia(data, hoje = dataISO(new Date())) {
     // Falta gera débito da jornada; atestado e folga abonam o dia.
     esperado = ocorrencia.tipo === 'falta' ? jornada : 0;
     contaSaldo = true;
+  } else if (ferias) {
+    // Férias abonam o dia; horas registradas nele entram como extra.
+    status = 'ferias';
+    contaSaldo = !emAndamento;
   } else if (registros.length) {
     status = emAndamento ? 'andamento' : 'trabalhado';
     esperado = jornada;
@@ -334,7 +376,7 @@ function resumoDia(data, hoje = dataISO(new Date())) {
 
   const saldo = contaSaldo ? trabalhado - esperado : 0;
   return {
-    data, diaUtil, registros, ocorrencia, trabalhado, almoco, lanche, emAndamento, atraso, status, esperado, saldo,
+    data, diaUtil, registros, ocorrencia, ferias, trabalhado, almoco, lanche, emAndamento, atraso, status, esperado, saldo,
     almocoBatido, pausasAlmoco, intervalo, minimoIntervalo, intervaloFaltante,
   };
 }
@@ -351,7 +393,7 @@ function resumoMes(mes) {
   const hoje = dataISO(new Date());
   const dias = diasDoMes(mes).map(d => resumoDia(d, hoje));
   const r = {
-    dias, trabalhado: 0, saldo: 0, diasTrabalhados: 0, minutosAtraso: 0, atrasos: [], faltas: [], atestados: [], folgas: [],
+    dias, trabalhado: 0, saldo: 0, diasTrabalhados: 0, minutosAtraso: 0, atrasos: [], faltas: [], atestados: [], folgas: [], ferias: [],
     semRegistro: [], almocosCurtos: [], minutosSuprimidos: 0,
   };
   for (const d of dias) {
@@ -363,6 +405,7 @@ function resumoMes(mes) {
     if (d.status === 'falta') r.faltas.push(d);
     if (d.status === 'atestado') r.atestados.push(d);
     if (d.status === 'folga') r.folgas.push(d);
+    if (d.status === 'ferias') r.ferias.push(d);
     if (d.status === 'sem-registro') r.semRegistro.push(d);
   }
   return r;
@@ -385,6 +428,7 @@ function situacao(d) {
 const ROTULO_STATUS = {
   trabalhado: 'Normal', andamento: 'Em andamento', descanso: 'Descanso', futuro: '',
   hoje: 'Hoje', 'sem-registro': 'Sem registro', falta: 'Falta', atestado: 'Atestado', folga: 'Folga / feriado',
+  ferias: 'Férias',
 };
 
 /* ============================== Ações ============================== */
@@ -576,6 +620,88 @@ function excluirOcorrencia(id) {
   salvar();
   renderizarTudo();
   avisar('Ocorrência excluída.');
+}
+
+function salvarFerias(evento) {
+  evento.preventDefault();
+  const ano = Number($('#fe-ano').value);
+  const dias = Number($('#fe-dias').value);
+  const oficialInicio = $('#fe-oficial-inicio').value;
+  const oficialFim = $('#fe-oficial-fim').value;
+  const realInicio = $('#fe-real-inicio').value;
+  const realFim = $('#fe-real-fim').value;
+  const obs = $('#fe-obs').value.trim();
+
+  if (!Number.isInteger(ano) || ano < 2000 || ano > 2100) { avisar('Informe o ano de referência.', true); return; }
+  if (!Number.isInteger(dias) || dias < 1 || dias > 30) { avisar('Informe os dias de gozo (de 1 a 30).', true); return; }
+  if (!RE_DATA.test(oficialInicio) || !RE_DATA.test(oficialFim)) { avisar('Informe o período oficial.', true); return; }
+  if (oficialFim < oficialInicio) { avisar('O último dia oficial precisa ser depois do primeiro.', true); return; }
+  if (Boolean(realInicio) !== Boolean(realFim)) { avisar('Informe o primeiro e o último dia reais, ou deixe os dois vazios.', true); return; }
+  if (realInicio && realFim < realInicio) { avisar('O último dia real precisa ser depois do primeiro.', true); return; }
+
+  const nova = { id: editandoFeriasId || novoId(), ano, dias, oficialInicio, oficialFim, realInicio, realFim, obs };
+  const periodo = periodoFerias(nova);
+  const conflito = estado.ferias.find(f => f.id !== nova.id &&
+    periodoFerias(f).inicio <= periodo.fim && periodo.inicio <= periodoFerias(f).fim);
+  if (conflito) { avisar(`O período coincide com as férias de ${fmtData(periodoFerias(conflito).inicio)}.`, true); return; }
+
+  const anterior = estado.ferias.find(f => f.id === nova.id);
+  estado.ferias = [...estado.ferias.filter(f => f.id !== nova.id),
+    { ...nova, registradoEm: anterior?.registradoEm || new Date().toISOString(), ...(anterior && { editadoEm: new Date().toISOString() }) }];
+  salvar();
+  cancelarEdicaoFerias();
+  renderizarTudo();
+  const { avisos } = avisosFerias(ano);
+  avisar(avisos.length ? `Férias salvas. Atenção: ${avisos[0]}` : 'Férias salvas.', avisos.length > 0);
+}
+
+function iniciarEdicaoFerias(id) {
+  const f = estado.ferias.find(x => x.id === id);
+  if (!f) return;
+  editandoFeriasId = id;
+  $('#fe-ano').value = f.ano;
+  $('#fe-dias').value = f.dias;
+  $('#fe-oficial-inicio').value = f.oficialInicio;
+  $('#fe-oficial-fim').value = f.oficialFim;
+  $('#fe-real-inicio').value = f.realInicio;
+  $('#fe-real-fim').value = f.realFim;
+  $('#fe-obs').value = f.obs || '';
+  $('#titulo-form-ferias').textContent = `Editando férias de ${f.ano}`;
+  $('#btn-cancelar-ferias').hidden = false;
+  abrirAba('registros');
+  $('#cartao-ferias').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function cancelarEdicaoFerias() {
+  editandoFeriasId = null;
+  $('#form-ferias').reset();
+  $('#fe-ano').value = new Date().getFullYear();
+  $('#titulo-form-ferias').textContent = 'Férias';
+  $('#btn-cancelar-ferias').hidden = true;
+}
+
+function excluirFerias(id) {
+  const f = estado.ferias.find(x => x.id === id);
+  if (!f) return;
+  const p = periodoFerias(f);
+  if (!confirm(`Excluir as férias de ${fmtData(p.inicio)} a ${fmtData(p.fim)}?`)) return;
+  estado.ferias = estado.ferias.filter(x => x.id !== id);
+  if (editandoFeriasId === id) cancelarEdicaoFerias();
+  salvar();
+  renderizarTudo();
+  avisar('Férias excluídas.');
+}
+
+// Ao preencher o período oficial, sugere os dias de gozo e o período real iguais a ele.
+function sugerirFerias(evento) {
+  const inicio = $('#fe-oficial-inicio').value;
+  const fim = $('#fe-oficial-fim').value;
+  if (!['fe-oficial-inicio', 'fe-oficial-fim'].includes(evento.target.id) || !inicio || !fim || fim < inicio) return;
+  if (!$('#fe-dias').value) $('#fe-dias').value = Math.min(30, diasCorridos(inicio, fim));
+  if (!$('#fe-real-inicio').value && !$('#fe-real-fim').value) {
+    $('#fe-real-inicio').value = inicio;
+    $('#fe-real-fim').value = fim;
+  }
 }
 
 function salvarConfig(evento) {
@@ -820,6 +946,9 @@ function renderizarHoje() {
     status = `Trabalhando desde <strong>${horaDe(aberto.entrada)}</strong> · ${fmtDuracao(Math.max(0, decorrido))}`;
   } else if (dia.ocorrencia) {
     status = `Hoje está marcado como <strong>${TIPOS[dia.ocorrencia.tipo]}</strong>.`;
+  } else if (dia.ferias) {
+    const { fim } = periodoFerias(dia.ferias);
+    status = `Você está de <strong>férias</strong> até ${fmtData(fim)}. Retorno em ${fmtData(somarDias(fim, 1))}.`;
   } else if (dia.registros.length) {
     status = `Trabalhado hoje: <strong>${fmtDuracao(dia.trabalhado)}</strong>` +
       (dia.esperado ? ` · saldo <strong>${fmtDuracao(dia.saldo, true)}</strong>` : '');
@@ -903,6 +1032,7 @@ function renderizarRelatorio() {
     indicador('Atrasos', r.atrasos.length, r.atrasos.length ? `total ${fmtDuracao(r.minutosAtraso)}` : '', r.atrasos.length ? 'alerta' : ''),
     indicador('Faltas', r.faltas.length, '', r.faltas.length ? 'negativo' : ''),
     indicador('Atestados', r.atestados.length),
+    indicador('Férias', r.ferias.length, 'dia(s) no mês'),
     indicador('Sem registro', r.semRegistro.length, 'dias úteis passados', r.semRegistro.length ? 'alerta' : ''),
     indicador('Almoço curto', r.almocosCurtos.length,
       r.almocosCurtos.length ? `faltaram ${fmtDuracao(r.minutosSuprimidos)}` : 'abaixo do mínimo', r.almocosCurtos.length ? 'alerta' : ''),
@@ -1041,7 +1171,42 @@ function atualizarPreviaJornada() {
   $('#cfg-jornada').textContent = texto;
 }
 
+function renderizarFerias() {
+  const anos = [...new Set(estado.ferias.map(f => f.ano))].sort((a, b) => b - a);
+  const periodo = (ini, fim) => `${fmtData(ini)} a ${fmtData(fim)}`;
+  $('#lista-ferias').innerHTML = anos.length ? anos.map(ano => {
+    const { total, avisos } = avisosFerias(ano);
+    const lista = estado.ferias.filter(f => f.ano === ano).sort((a, b) => a.oficialInicio.localeCompare(b.oficialInicio));
+    return `
+      <div class="grupo-dia">
+        <h3>Férias de ${ano}<span>${total} de 30 dias</span></h3>
+        <ul class="lista">${lista.map(f => {
+          const corridos = f.realInicio ? diasCorridos(f.realInicio, f.realFim) : null;
+          return `
+          <li class="ocorrencia">
+            <div>
+              <span class="selo ferias">${f.dias} dia(s) de gozo</span>
+              <p>Oficial: ${periodo(f.oficialInicio, f.oficialFim)}</p>
+              <p>Real: ${f.realInicio
+                ? `${periodo(f.realInicio, f.realFim)} · ${corridos} dia(s) corrido(s) · retorno em ${fmtData(somarDias(f.realFim, 1))}`
+                : 'não informado (vale o oficial)'}</p>
+              ${corridos !== null && corridos !== f.dias ? `<p class="txt-alerta">O período real tem ${corridos} dia(s); os dias de gozo são ${f.dias}.</p>` : ''}
+              ${f.obs ? `<p>${esc(f.obs)}</p>` : ''}
+            </div>
+            <div class="registro-acoes">
+              <button type="button" class="link" data-acao="editar-ferias" data-id="${f.id}">Editar</button>
+              <button type="button" class="link perigo" data-acao="excluir-ferias" data-id="${f.id}">Excluir</button>
+            </div>
+          </li>`;
+        }).join('')}
+        </ul>
+        ${avisos.map(a => `<p class="dica txt-alerta">${a}</p>`).join('')}
+      </div>`;
+  }).join('') : '<p class="vazio">Nenhuma férias cadastrada.</p>';
+}
+
 function renderizarTudo() {
+  renderizarFerias();
   renderizarHoje();
   renderizarHistorico();
   renderizarRelatorio();
@@ -1061,6 +1226,10 @@ function iniciar() {
   $('#form-registro').addEventListener('submit', salvarRegistro);
   $('#btn-cancelar-edicao').addEventListener('click', cancelarEdicao);
   $('#form-ocorrencia').addEventListener('submit', salvarOcorrencia);
+  $('#form-ferias').addEventListener('submit', salvarFerias);
+  $('#form-ferias').addEventListener('change', sugerirFerias);
+  $('#btn-cancelar-ferias').addEventListener('click', cancelarEdicaoFerias);
+  $('#fe-ano').value = agora.getFullYear();
   $('#form-config').addEventListener('submit', salvarConfig);
   $('#form-config').addEventListener('input', atualizarPreviaJornada);
   $('#hist-mes').addEventListener('change', renderizarHistorico);
@@ -1079,6 +1248,8 @@ function iniciar() {
     if (acao === 'editar') iniciarEdicao(id);
     if (acao === 'excluir') excluirRegistro(id);
     if (acao === 'excluir-ocorrencia') excluirOcorrencia(id);
+    if (acao === 'editar-ferias') iniciarEdicaoFerias(id);
+    if (acao === 'excluir-ferias') excluirFerias(id);
   });
 
   // Pede ao navegador para não apagar o cache offline quando faltar espaço.
@@ -1113,6 +1284,7 @@ const MeuPonto = {
   receberDados(dados) {
     estado = normalizar(dados || {});
     if (editandoId && !estado.registros.some(r => r.id === editandoId)) cancelarEdicao();
+    if (editandoFeriasId && !estado.ferias.some(f => f.id === editandoFeriasId)) cancelarEdicaoFerias();
     renderizarTudo();
     renderizarConfig();
   },
@@ -1121,6 +1293,7 @@ const MeuPonto = {
     persistir = null;
     estado = estadoPadrao();
     cancelarEdicao();
+    cancelarEdicaoFerias();
     renderizarTudo();
     renderizarConfig();
   },

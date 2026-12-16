@@ -351,6 +351,7 @@ details p { margin: 4px 0 0; }
 .selo.falta { background: var(--perigo-suave); color: var(--perigo); }
 .selo.atestado { background: var(--info-suave); color: var(--info); }
 .selo.folga { background: var(--primaria-suave); color: var(--primaria); }
+.selo.ferias { background: var(--info-suave); color: var(--info); }
 .selo.atraso { background: var(--alerta-suave); color: var(--alerta); }
 
 .grupo-dia { margin-bottom: 16px; }
@@ -406,7 +407,7 @@ details p { margin: 4px 0 0; }
 #tabela-mes tr.descanso td, #tabela-mes tr.futuro td { color: var(--suave); }
 #tabela-mes tr.atraso td { background: var(--alerta-suave); }
 #tabela-mes tr.falta td, #tabela-mes tr.sem-registro td { background: var(--perigo-suave); }
-#tabela-mes tr.atestado td { background: var(--info-suave); }
+#tabela-mes tr.atestado td, #tabela-mes tr.ferias td { background: var(--info-suave); }
 #tabela-mes tfoot td { font-weight: 700; border-bottom: 0; }
 .num-pos { color: var(--primaria); }
 .num-neg { color: var(--perigo); }
